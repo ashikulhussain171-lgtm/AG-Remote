@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Panther TG — session string se login karne wala chhota Telegram client.
+Panther TG — session string se login karne wala Telegram client.
+Multi-account: kai accounts add karo, switcher se ek-ek chalao.
 """
 
 import json
@@ -10,32 +11,57 @@ from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
 from kivymd.app import MDApp
-from kivymd.uix.boxlayout import MDBoxLayout          # noqa: F401  (KV me use hota hai)
+from kivymd.uix.boxlayout import MDBoxLayout          # noqa: F401
 from kivymd.uix.button import MDIconButton, MDRaisedButton  # noqa: F401
 from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDLabel
-from kivymd.uix.list import MDList, TwoLineListItem   # noqa: F401
+from kivymd.uix.list import (                          # noqa: F401
+    IconRightWidget,
+    MDList,
+    OneLineAvatarIconListItem,
+    TwoLineListItem,
+)
 from kivymd.uix.screen import MDScreen
-from kivymd.uix.screenmanager import MDScreenManager  # noqa: F401
-from kivymd.uix.textfield import MDTextField          # noqa: F401
-from kivymd.uix.toolbar import MDTopAppBar            # noqa: F401
+from kivymd.uix.screenmanager import MDScreenManager   # noqa: F401
+from kivymd.uix.textfield import MDTextField           # noqa: F401
+from kivymd.uix.toolbar import MDTopAppBar             # noqa: F401
 
 import config
 from telegram_service import TelegramService
 
 KV = """
 MDScreenManager:
-    LoginScreen:
+    AccountsScreen:
+    AddAccountScreen:
     ChatsScreen:
     ChatScreen:
 
-<LoginScreen>:
-    name: "login"
+<AccountsScreen>:
+    name: "accounts"
     MDBoxLayout:
         orientation: "vertical"
         MDTopAppBar:
-            title: "Panther TG"
+            title: "Panther TG — Accounts"
             elevation: 2
+            right_action_items: [["plus", lambda x: app.go_add_account()]]
+        ScrollView:
+            MDList:
+                id: account_list
+        MDLabel:
+            id: acc_status
+            text: ""
+            theme_text_color: "Secondary"
+            adaptive_height: True
+            padding: dp(14), dp(6)
+
+<AddAccountScreen>:
+    name: "add"
+    MDBoxLayout:
+        orientation: "vertical"
+        MDTopAppBar:
+            title: "Account add karo"
+            elevation: 2
+            left_action_items: [["arrow-left", lambda x: app.back_to_accounts()]]
         ScrollView:
             MDBoxLayout:
                 orientation: "vertical"
@@ -43,11 +69,7 @@ MDScreenManager:
                 padding: dp(18)
                 spacing: dp(12)
                 MDLabel:
-                    text: "Session string se login"
-                    font_style: "H5"
-                    adaptive_height: True
-                MDLabel:
-                    text: "my.telegram.org wale API ID / HASH, phir apna Telethon StringSession."
+                    text: "API ID / HASH (my.telegram.org), label aur session string."
                     theme_text_color: "Secondary"
                     adaptive_height: True
                 MDTextField:
@@ -60,6 +82,10 @@ MDScreenManager:
                     hint_text: "API HASH"
                     mode: "rectangle"
                 MDTextField:
+                    id: label_field
+                    hint_text: "Label (optional, e.g. Account 1)"
+                    mode: "rectangle"
+                MDTextField:
                     id: session_field
                     hint_text: "Session string — 1BVtsOK8Bu..."
                     mode: "rectangle"
@@ -67,11 +93,11 @@ MDScreenManager:
                     size_hint_y: None
                     height: dp(120)
                 MDRaisedButton:
-                    text: "LOGIN"
+                    text: "ADD & LOGIN"
                     pos_hint: {"center_x": 0.5}
-                    on_release: app.do_login(session_field.text, api_id_field.text, api_hash_field.text)
+                    on_release: app.do_add_account(api_id_field.text, api_hash_field.text, label_field.text, session_field.text)
                 MDLabel:
-                    id: status
+                    id: add_status
                     text: ""
                     theme_text_color: "Error"
                     adaptive_height: True
@@ -84,7 +110,8 @@ MDScreenManager:
             id: chats_bar
             title: "Chats"
             elevation: 2
-            right_action_items: [["refresh", lambda x: app.load_dialogs()], ["logout", lambda x: app.do_logout()]]
+            left_action_items: [["account-switch", lambda x: app.back_to_accounts()]]
+            right_action_items: [["refresh", lambda x: app.load_dialogs()]]
         ScrollView:
             MDList:
                 id: dialog_list
@@ -97,7 +124,7 @@ MDScreenManager:
             id: chat_bar
             title: "Chat"
             elevation: 2
-            left_action_items: [["arrow-left", lambda x: app.back_to_chats()]]
+            left_action_items: [["arrow-left", lambda x: app.open_chats()]]
         ScrollView:
             id: msg_scroll
             MDBoxLayout:
@@ -121,7 +148,11 @@ MDScreenManager:
 """
 
 
-class LoginScreen(MDScreen):
+class AccountsScreen(MDScreen):
+    pass
+
+
+class AddAccountScreen(MDScreen):
     pass
 
 
@@ -134,8 +165,6 @@ class ChatScreen(MDScreen):
 
 
 class Bubble(MDCard):
-    """Ek message bubble."""
-
     def __init__(self, text, outgoing, when="", **kwargs):
         super().__init__(
             orientation="vertical",
@@ -160,114 +189,193 @@ class Bubble(MDCard):
             )
 
 
+class AccountRow(OneLineAvatarIconListItem):
+    """Ek account, right me delete icon."""
+
+    def __init__(self, label, on_tap, on_delete, active=False, **kwargs):
+        super().__init__(text=("● " + label) if active else label, **kwargs)
+        self.bind(on_release=lambda _w: on_tap())
+        icon = IconRightWidget(icon="delete")
+        icon.bind(on_release=lambda _w: on_delete())
+        self.add_widget(icon)
+
+
 class PantherTGApp(MDApp):
     def build(self):
         self.title = config.APP_NAME
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "Amber"
         self.service = TelegramService()
+        self.accounts = []          # [{label, session, api_id, api_hash}]
+        self.active_index = None
         self.current_chat = None
-        self.current_title = ""
         return Builder.load_string(KV)
 
     # ---------- storage ----------
 
     @property
-    def session_file(self):
-        return os.path.join(self.user_data_dir, "session.json")
+    def store_file(self):
+        return os.path.join(self.user_data_dir, "accounts.json")
 
-    def load_saved(self):
+    def load_accounts(self):
         try:
-            with open(self.session_file, "r", encoding="utf-8") as fh:
+            with open(self.store_file, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
+            self.accounts = data.get("accounts", [])
         except Exception:                     # noqa: BLE001
-            data = {}
-        return {
-            "session": data.get("session", ""),
-            "api_id": str(data.get("api_id") or config.API_ID or ""),
-            "api_hash": data.get("api_hash") or config.API_HASH or "",
-        }
+            self.accounts = []
 
-    def save_session(self, session_string, api_id, api_hash):
+    def save_accounts(self):
         try:
-            with open(self.session_file, "w", encoding="utf-8") as fh:
-                json.dump(
-                    {
-                        "session": session_string,
-                        "api_id": api_id,
-                        "api_hash": api_hash,
-                    },
-                    fh,
-                )
-        except Exception:                     # noqa: BLE001
-            pass
-
-    def clear_session(self):
-        try:
-            os.remove(self.session_file)
+            with open(self.store_file, "w", encoding="utf-8") as fh:
+                json.dump({"accounts": self.accounts}, fh)
         except Exception:                     # noqa: BLE001
             pass
 
     def on_start(self):
-        saved = self.load_saved()
-        login = self.root.get_screen("login")
-        login.ids.api_id_field.text = saved["api_id"]
-        login.ids.api_hash_field.text = saved["api_hash"]
-        if saved["session"]:
-            login.ids.session_field.text = saved["session"]
-            self.set_status("Saved session mil gaya — LOGIN dabao.", error=False)
+        self.load_accounts()
+        if self.service.start():
+            self.service.on_new_message = self.on_new_message
+        self.refresh_account_list()
+        if not self.accounts:
+            self.root.current = "add"
 
     def on_stop(self):
         self.service.stop()
 
-    # ---------- login ----------
+    # ---------- accounts screen ----------
 
-    def set_status(self, text, error=True):
-        status = self.root.get_screen("login").ids.status
-        status.theme_text_color = "Error" if error else "Secondary"
-        status.text = text
+    def set_acc_status(self, text):
+        self.root.get_screen("accounts").ids.acc_status.text = text
 
-    def do_login(self, session_string, api_id="", api_hash=""):
-        session_string = (session_string or "").strip()
+    def refresh_account_list(self):
+        container = self.root.get_screen("accounts").ids.account_list
+        container.clear_widgets()
+        if not self.accounts:
+            self.set_acc_status("Koi account nahi. + se add karo.")
+            return
+        for i, acc in enumerate(self.accounts):
+            container.add_widget(
+                AccountRow(
+                    label=acc.get("label") or ("Account %d" % (i + 1)),
+                    active=(i == self.active_index),
+                    on_tap=lambda idx=i: self.switch_to(idx),
+                    on_delete=lambda idx=i: self.delete_account(idx),
+                )
+            )
+
+    def go_add_account(self):
+        add = self.root.get_screen("add")
+        # API creds last account se prefill (aksar same hote hain)
+        if self.accounts:
+            last = self.accounts[-1]
+            add.ids.api_id_field.text = str(last.get("api_id", "") or "")
+            add.ids.api_hash_field.text = last.get("api_hash", "") or ""
+        add.ids.label_field.text = ""
+        add.ids.session_field.text = ""
+        add.ids.add_status.text = ""
+        self.root.current = "add"
+
+    def back_to_accounts(self):
+        self.root.current = "accounts"
+        self.refresh_account_list()
+
+    def delete_account(self, index):
+        if 0 <= index < len(self.accounts):
+            removed_active = index == self.active_index
+            self.accounts.pop(index)
+            if removed_active:
+                self.active_index = None
+                self.service.submit(self.service.logout_client())
+            elif self.active_index is not None and index < self.active_index:
+                self.active_index -= 1
+            self.save_accounts()
+            self.refresh_account_list()
+
+    # ---------- add account ----------
+
+    def do_add_account(self, api_id, api_hash, label, session):
         api_id = (api_id or "").strip()
         api_hash = (api_hash or "").strip()
+        label = (label or "").strip()
+        session = (session or "").strip()
 
+        add = self.root.get_screen("add")
         if not api_id or not api_hash:
-            self.set_status("API ID aur API HASH bharo.")
+            add.ids.add_status.text = "API ID aur HASH bharo."
             return
-        if not session_string:
-            self.set_status("Pehle session string paste karo.")
+        if not session:
+            add.ids.add_status.text = "Session string paste karo."
             return
 
-        self.set_status("Connect ho raha hai...", error=False)
-        if not self.service.start():
-            self.set_status("Background service start nahi hua.")
-            return
-        self.service.on_new_message = self.on_new_message
+        add.ids.add_status.theme_text_color = "Secondary"
+        add.ids.add_status.text = "Connect ho raha hai..."
+
+        acc = {
+            "label": label or ("Account %d" % (len(self.accounts) + 1)),
+            "session": session,
+            "api_id": api_id,
+            "api_hash": api_hash,
+        }
         self.service.submit(
-            self.service.login(session_string, api_id, api_hash),
-            on_done=lambda me: self._login_ok(me, session_string, api_id, api_hash),
-            on_error=lambda exc: self.set_status("Login fail: %s" % exc),
+            self.service.login(session, api_id, api_hash),
+            on_done=lambda me: self._add_ok(acc, me),
+            on_error=lambda exc: self._add_err(exc),
         )
 
-    def _login_ok(self, me, session_string, api_id, api_hash):
-        self.save_session(session_string, api_id, api_hash)
-        name = getattr(me, "first_name", None) or getattr(me, "username", "User")
-        self.root.get_screen("chats").ids.chats_bar.title = "Chats — %s" % name
+    def _add_ok(self, acc, me):
+        name = getattr(me, "first_name", None) or getattr(me, "username", "")
+        if name and (not acc["label"] or acc["label"].startswith("Account ")):
+            acc["label"] = name
+        self.accounts.append(acc)
+        self.active_index = len(self.accounts) - 1
+        self.save_accounts()
+        self._enter_active(name)
+
+    def _add_err(self, exc):
+        add = self.root.get_screen("add")
+        add.ids.add_status.theme_text_color = "Error"
+        add.ids.add_status.text = "Login fail: %s" % exc
+
+    # ---------- switch ----------
+
+    def switch_to(self, index):
+        if not (0 <= index < len(self.accounts)):
+            return
+        if index == self.active_index and self.service.client:
+            self.open_chats()
+            return
+        acc = self.accounts[index]
+        self.set_acc_status("Switching to %s..." % acc.get("label", ""))
+
+        def _after_logout(_=None):
+            self.service.submit(
+                self.service.login(acc["session"], acc["api_id"], acc["api_hash"]),
+                on_done=lambda me: self._switch_ok(index, me),
+                on_error=lambda exc: self.set_acc_status("Switch fail: %s" % exc),
+            )
+
+        self.service.submit(self.service.logout_client(), on_done=_after_logout,
+                            on_error=_after_logout)
+
+    def _switch_ok(self, index, me):
+        self.active_index = index
+        self.save_accounts()
+        name = getattr(me, "first_name", None) or getattr(me, "username", "")
+        self.refresh_account_list()
+        self._enter_active(name)
+
+    def _enter_active(self, name):
+        self.root.get_screen("chats").ids.chats_bar.title = "Chats — %s" % (name or "")
+        self.current_chat = None
         self.root.current = "chats"
         self.load_dialogs()
 
-    def do_logout(self):
-        self.clear_session()
-        self.service.stop()
-        self.service = TelegramService()
-        self.current_chat = None
-        login = self.root.get_screen("login")
-        login.ids.session_field.text = ""
-        self.set_status("Logout ho gaya. Naya session string daalo.", error=False)
-        self.root.current = "login"
-
     # ---------- chats ----------
+
+    def open_chats(self):
+        self.current_chat = None
+        self.root.current = "chats"
 
     def load_dialogs(self):
         container = self.root.get_screen("chats").ids.dialog_list
@@ -276,7 +384,7 @@ class PantherTGApp(MDApp):
         self.service.submit(
             self.service.fetch_dialogs(),
             on_done=self._show_dialogs,
-            on_error=lambda exc: self._show_dialogs_error(exc),
+            on_error=self._show_dialogs_error,
         )
 
     def _show_dialogs(self, dialogs):
@@ -286,10 +394,7 @@ class PantherTGApp(MDApp):
             title = item["title"]
             if item["unread"]:
                 title = "%s  (%d)" % (title, item["unread"])
-            row = TwoLineListItem(
-                text=title,
-                secondary_text=item["preview"] or " ",
-            )
+            row = TwoLineListItem(text=title, secondary_text=item["preview"] or " ")
             row.bind(
                 on_release=lambda _w, cid=item["id"], name=item["title"]:
                 self.open_chat(cid, name)
@@ -307,7 +412,6 @@ class PantherTGApp(MDApp):
 
     def open_chat(self, chat_id, title):
         self.current_chat = chat_id
-        self.current_title = title
         screen = self.root.get_screen("chat")
         screen.ids.chat_bar.title = title
         screen.ids.msg_box.clear_widgets()
@@ -352,20 +456,12 @@ class PantherTGApp(MDApp):
         )
 
     def on_new_message(self, payload):
-        """Live incoming message."""
         if payload["out"]:
             return
         if self.current_chat is not None and payload["chat_id"] == self.current_chat:
-            self._append_bubble(
-                {"text": payload["text"], "out": False, "date": ""}
-            )
+            self._append_bubble({"text": payload["text"], "out": False, "date": ""})
         elif self.root.current == "chats":
             self.load_dialogs()
-
-    def back_to_chats(self):
-        self.current_chat = None
-        self.root.current = "chats"
-        self.load_dialogs()
 
 
 if __name__ == "__main__":

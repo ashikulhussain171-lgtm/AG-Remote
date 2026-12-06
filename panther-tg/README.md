@@ -4,11 +4,17 @@ Android Telegram client jo **session string (Telethon StringSession)** se login 
 App ke andar OTP nahi chahiye — ek baar string bana lo, bas.
 
 ## Kya kaam karta hai
-- API ID / API HASH + session string se login (phone me save ho jata hai)
+- **Multi-account**: kai accounts session string se add karo, switcher se ek-ek chalao
+- Har account API ID / HASH + session string se add hota hai (phone me save)
 - Chat list (naam + last message + unread count)
 - Chat kholo, purane messages padho, naya message bhejo
 - Incoming message live screen par aa jata hai
-- Logout (saved session delete)
+- Account delete (swipe nahi, list me delete icon)
+
+## Account switch
+Accounts screen par sab accounts dikhte hain, active account par `●`.
+Kisi par tap = us account par switch (ek time par ek active rehta hai).
+Upar-right `+` se naya account add karo.
 
 ## Step 1 — Session string banao
 Termux ya PC par:

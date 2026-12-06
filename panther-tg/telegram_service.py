@@ -70,6 +70,16 @@ class TelegramService:
                 )
             self.loop.call_soon_threadsafe(self.loop.stop)
 
+    async def logout_client(self):
+        """Sirf current client disconnect karo, loop chalu rehta hai (switch ke liye)."""
+        if self.client:
+            try:
+                await self.client.disconnect()
+            except Exception:                 # noqa: BLE001
+                pass
+            self.client = None
+            self.me = None
+
     # ---------- telegram operations ----------
 
     async def login(self, session_string, api_id=None, api_hash=None):
