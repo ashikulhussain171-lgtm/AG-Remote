@@ -66,12 +66,42 @@ jobs:
           path: |
             ~/.buildozer
             panther-tg/.buildozer
-          key: panthertg-buildozer-${{ hashFiles('panther-tg/buildozer.spec') }}
-          restore-keys: panthertg-buildozer-
+          key: panthertg-v2-${{ hashFiles('panther-tg/buildozer.spec') }}
+          restore-keys: panthertg-v2-
 
       - name: Build debug APK
         working-directory: panther-tg
-        run: buildozer -v android debug
+        run: |
+          set -o pipefail
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+
+          # Pehla pass: buildozer apna SDK/tools download kar leta hai.
+          # Yeh aidl check par fail hota hai (build-tools install nahi hote),
+          # isliye failure ignore karke aage badhte hain.
+          buildozer -v android debug || true
+
+          # build-tools 33.0.2 explicitly install karo. buildozer sabse naya
+          # installed version uthata hai, aur naye versions me aidl nahi hota,
+          # isliye sirf 33.0.2 install kar rahe hain.
+          SDKMANAGER=""
+          for cand in "$SDK/tools/bin/sdkmanager" "$SDK/cmdline-tools/latest/bin/sdkmanager"; do
+            [ -x "$cand" ] && SDKMANAGER="$cand" && break
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager nahi mila - $SDK ka layout:"
+            ls -R "$SDK" | head -40
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "build-tools;33.0.2" "platforms;android-33"
+
+          echo "--- installed build-tools:"
+          ls "$SDK/build-tools"
+          ls "$SDK/build-tools"/*/aidl
+
+          # Asli build
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
