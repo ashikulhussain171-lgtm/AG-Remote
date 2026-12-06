@@ -16,8 +16,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Clone official Telegram (shallow)
-        run: git clone --depth 1 https://github.com/DrKLO/Telegram tg
+      - name: Clone official Telegram (shallow, with submodules)
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/DrKLO/Telegram tg
+          git -C tg submodule update --init --recursive --depth 1 || true
+          echo "--- submodule dirs:"
+          ls tg/TMessagesProj_Modules 2>/dev/null || true
 
       - name: Install NDK 27.2.12479018 and CMake 3.22.1
         run: |
