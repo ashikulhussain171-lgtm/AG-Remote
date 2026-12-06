@@ -16,11 +16,14 @@ from kivymd.uix.button import MDIconButton, MDRaisedButton  # noqa: F401
 from kivymd.uix.card import MDCard
 from kivymd.uix.label import MDLabel
 from kivymd.uix.list import (                          # noqa: F401
+    IconLeftWidget,
     IconRightWidget,
     MDList,
     OneLineAvatarIconListItem,
+    TwoLineAvatarIconListItem,
     TwoLineListItem,
 )
+from kivy.uix.image import AsyncImage, Image  # noqa: F401
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager   # noqa: F401
 from kivymd.uix.textfield import MDTextField           # noqa: F401
@@ -33,8 +36,10 @@ KV = """
 MDScreenManager:
     AccountsScreen:
     AddAccountScreen:
+    AddContactScreen:
     ChatsScreen:
     ChatScreen:
+    ProfileScreen:
 
 <AccountsScreen>:
     name: "accounts"
@@ -111,7 +116,7 @@ MDScreenManager:
             title: "Chats"
             elevation: 2
             left_action_items: [["account-switch", lambda x: app.back_to_accounts()]]
-            right_action_items: [["refresh", lambda x: app.load_dialogs()]]
+            right_action_items: [["account-plus", lambda x: app.go_add_contact()], ["refresh", lambda x: app.load_dialogs()]]
         ScrollView:
             MDList:
                 id: dialog_list
@@ -125,6 +130,7 @@ MDScreenManager:
             title: "Chat"
             elevation: 2
             left_action_items: [["arrow-left", lambda x: app.open_chats()]]
+            right_action_items: [["account-circle", lambda x: app.open_profile()]]
         ScrollView:
             id: msg_scroll
             MDBoxLayout:
@@ -137,7 +143,10 @@ MDScreenManager:
             size_hint_y: None
             height: dp(64)
             padding: dp(8)
-            spacing: dp(8)
+            spacing: dp(4)
+            MDIconButton:
+                icon: "paperclip"
+                on_release: app.pick_and_send_file()
             MDTextField:
                 id: input_field
                 hint_text: "Message..."
@@ -145,6 +154,57 @@ MDScreenManager:
             MDIconButton:
                 icon: "send"
                 on_release: app.do_send()
+
+<AddContactScreen>:
+    name: "add_contact"
+    MDBoxLayout:
+        orientation: "vertical"
+        MDTopAppBar:
+            title: "Contact add karo"
+            elevation: 2
+            left_action_items: [["arrow-left", lambda x: app.open_chats()]]
+        MDBoxLayout:
+            orientation: "vertical"
+            padding: dp(18)
+            spacing: dp(12)
+            MDLabel:
+                text: "Number country code ke saath (e.g. +9198XXXXXXXX)."
+                theme_text_color: "Secondary"
+                adaptive_height: True
+            MDTextField:
+                id: contact_phone
+                hint_text: "Phone number"
+                mode: "rectangle"
+            MDTextField:
+                id: contact_name
+                hint_text: "Naam"
+                mode: "rectangle"
+            MDRaisedButton:
+                text: "ADD CONTACT"
+                pos_hint: {"center_x": 0.5}
+                on_release: app.do_add_contact(contact_phone.text, contact_name.text)
+            MDLabel:
+                id: contact_status
+                text: ""
+                theme_text_color: "Error"
+                adaptive_height: True
+            Widget:
+
+<ProfileScreen>:
+    name: "profile"
+    MDBoxLayout:
+        orientation: "vertical"
+        MDTopAppBar:
+            title: "Profile"
+            elevation: 2
+            left_action_items: [["arrow-left", lambda x: app.open_chats()]]
+        ScrollView:
+            MDBoxLayout:
+                id: profile_box
+                orientation: "vertical"
+                adaptive_height: True
+                padding: dp(20)
+                spacing: dp(12)
 """
 
 
@@ -153,6 +213,14 @@ class AccountsScreen(MDScreen):
 
 
 class AddAccountScreen(MDScreen):
+    pass
+
+
+class AddContactScreen(MDScreen):
+    pass
+
+
+class ProfileScreen(MDScreen):
     pass
 
 
@@ -189,6 +257,52 @@ class Bubble(MDCard):
             )
 
 
+class MediaBubble(MDCard):
+    """Media message: caption + ek Open button jo download karke image dikhata hai."""
+
+    def __init__(self, msg, on_view, **kwargs):
+        outgoing = msg["out"]
+        super().__init__(
+            orientation="vertical",
+            padding=dp(10),
+            size_hint_x=0.78,
+            adaptive_height=True,
+            radius=[dp(14)],
+            elevation=1,
+            md_bg_color=(0.16, 0.45, 0.72, 1) if outgoing else (0.22, 0.22, 0.24, 1),
+            pos_hint={"right": 1} if outgoing else {"x": 0},
+            **kwargs,
+        )
+        self._img_added = False
+        label = "📷 Photo" if msg["kind"] == "photo" else "📎 File"
+        cap = msg.get("text") or ""
+        if cap and cap not in ("[photo]", "[file]", "[media]"):
+            label = "%s — %s" % (label, cap)
+        self.add_widget(
+            MDLabel(text=label, adaptive_height=True, theme_text_color="Custom",
+                    text_color=(1, 1, 1, 1))
+        )
+        self.open_btn = MDRaisedButton(text="Open", pos_hint={"center_x": 0.5})
+        self.open_btn.bind(on_release=lambda _w: on_view(msg, self))
+        self.add_widget(self.open_btn)
+        if msg.get("date"):
+            self.add_widget(
+                MDLabel(text=msg["date"], font_style="Caption", adaptive_height=True,
+                        halign="right", theme_text_color="Custom",
+                        text_color=(0.8, 0.8, 0.8, 1))
+            )
+
+    def show_image(self, path):
+        if self._img_added:
+            return
+        self.open_btn.text = "Opened"
+        self.open_btn.disabled = True
+        img = Image(source=path, size_hint_y=None, height=dp(220),
+                    allow_stretch=True, keep_ratio=True)
+        self.add_widget(img, index=1)
+        self._img_added = True
+
+
 class AccountRow(OneLineAvatarIconListItem):
     """Ek account, right me delete icon."""
 
@@ -209,6 +323,7 @@ class PantherTGApp(MDApp):
         self.accounts = []          # [{label, session, api_id, api_hash}]
         self.active_index = None
         self.current_chat = None
+        self.current_title = ""
         return Builder.load_string(KV)
 
     # ---------- storage ----------
@@ -233,6 +348,7 @@ class PantherTGApp(MDApp):
             pass
 
     def on_start(self):
+        self.service.media_dir = self.user_data_dir
         self.load_accounts()
         if self.service.start():
             self.service.on_new_message = self.on_new_message
@@ -394,7 +510,10 @@ class PantherTGApp(MDApp):
             title = item["title"]
             if item["unread"]:
                 title = "%s  (%d)" % (title, item["unread"])
-            row = TwoLineListItem(text=title, secondary_text=item["preview"] or " ")
+            row = TwoLineAvatarIconListItem(
+                text=title, secondary_text=item["preview"] or " "
+            )
+            row.add_widget(IconLeftWidget(icon="account-circle"))
             row.bind(
                 on_release=lambda _w, cid=item["id"], name=item["title"]:
                 self.open_chat(cid, name)
@@ -412,6 +531,7 @@ class PantherTGApp(MDApp):
 
     def open_chat(self, chat_id, title):
         self.current_chat = chat_id
+        self.current_title = title
         screen = self.root.get_screen("chat")
         screen.ids.chat_bar.title = title
         screen.ids.msg_box.clear_widgets()
@@ -429,13 +549,43 @@ class PantherTGApp(MDApp):
         box = self.root.get_screen("chat").ids.msg_box
         box.clear_widgets()
         for msg in messages:
-            box.add_widget(Bubble(msg["text"], msg["out"], msg.get("date", "")))
+            box.add_widget(self._make_bubble(msg))
         Clock.schedule_once(lambda dt: self._scroll_bottom(), 0.1)
+
+    def _make_bubble(self, msg):
+        if msg.get("has_media"):
+            return MediaBubble(msg, on_view=self._view_media)
+        return Bubble(msg["text"], msg["out"], msg.get("date", ""))
 
     def _append_bubble(self, msg):
         box = self.root.get_screen("chat").ids.msg_box
-        box.add_widget(Bubble(msg["text"], msg["out"], msg.get("date", "")))
+        if msg.get("has_media"):
+            box.add_widget(MediaBubble(msg, on_view=self._view_media))
+        else:
+            box.add_widget(Bubble(msg["text"], msg["out"], msg.get("date", "")))
         Clock.schedule_once(lambda dt: self._scroll_bottom(), 0.1)
+
+    def _view_media(self, msg, bubble):
+        if self.current_chat is None:
+            return
+        bubble.open_btn.text = "Downloading..."
+        bubble.open_btn.disabled = True
+
+        def done(path):
+            if path and msg["kind"] == "photo":
+                bubble.show_image(path)
+            else:
+                bubble.open_btn.text = "Saved: %s" % (
+                    path.split("/")[-1] if path else "done")
+
+        def err(exc):
+            bubble.open_btn.disabled = False
+            bubble.open_btn.text = "Retry (%s)" % str(exc)[:20]
+
+        self.service.submit(
+            self.service.download_message_media(self.current_chat, msg["id"]),
+            on_done=done, on_error=err,
+        )
 
     def _scroll_bottom(self):
         self.root.get_screen("chat").ids.msg_scroll.scroll_y = 0
@@ -452,6 +602,129 @@ class PantherTGApp(MDApp):
             on_done=self._append_bubble,
             on_error=lambda exc: self._append_bubble(
                 {"text": "Send fail: %s" % exc, "out": False, "date": ""}
+            ),
+        )
+
+    # ---------- profile ----------
+
+    def open_profile(self):
+        if self.current_chat is None:
+            return
+        box = self.root.get_screen("profile").ids.profile_box
+        box.clear_widgets()
+        box.add_widget(MDLabel(text="Loading...", adaptive_height=True))
+        self.root.current = "profile"
+        self.service.submit(
+            self.service.get_profile(self.current_chat),
+            on_done=self._show_profile,
+            on_error=lambda exc: self._show_profile(
+                {"name": self.current_title, "bio": "Load fail: %s" % exc,
+                 "username": None, "phone": None, "type": "user", "photo": None}
+            ),
+        )
+
+    def _show_profile(self, info):
+        box = self.root.get_screen("profile").ids.profile_box
+        box.clear_widgets()
+
+        if info.get("photo"):
+            box.add_widget(
+                Image(source=info["photo"], size_hint_y=None, height=dp(180),
+                      allow_stretch=True, keep_ratio=True)
+            )
+
+        box.add_widget(MDLabel(text=info.get("name") or "Unknown",
+                               font_style="H5", adaptive_height=True))
+
+        rows = []
+        if info.get("username"):
+            rows.append(("Username", "@" + info["username"]))
+        if info.get("phone"):
+            rows.append(("Phone", "+" + str(info["phone"])))
+        if info.get("bio"):
+            rows.append(("Bio", info["bio"]))
+        if not rows:
+            rows.append(("", "Koi aur detail nahi (ya private)."))
+
+        for title, value in rows:
+            if title:
+                box.add_widget(MDLabel(text=title, theme_text_color="Secondary",
+                                       font_style="Caption", adaptive_height=True))
+            box.add_widget(MDLabel(text=value, adaptive_height=True))
+
+    # ---------- add contact ----------
+
+    def go_add_contact(self):
+        sc = self.root.get_screen("add_contact")
+        sc.ids.contact_phone.text = ""
+        sc.ids.contact_name.text = ""
+        sc.ids.contact_status.text = ""
+        self.root.current = "add_contact"
+
+    def do_add_contact(self, phone, name):
+        sc = self.root.get_screen("add_contact")
+        phone = (phone or "").strip()
+        name = (name or "").strip()
+        if not phone:
+            sc.ids.contact_status.text = "Number daalo (+ country code)."
+            return
+        sc.ids.contact_status.theme_text_color = "Secondary"
+        sc.ids.contact_status.text = "Add ho raha hai..."
+        self.service.submit(
+            self.service.add_contact(phone, name),
+            on_done=self._contact_ok,
+            on_error=lambda exc: self._contact_err(exc),
+        )
+
+    def _contact_ok(self, res):
+        sc = self.root.get_screen("add_contact")
+        sc.ids.contact_status.theme_text_color = "Secondary"
+        sc.ids.contact_status.text = "Added: %s" % res["name"]
+        self.open_chats()
+        self.load_dialogs()
+
+    def _contact_err(self, exc):
+        sc = self.root.get_screen("add_contact")
+        sc.ids.contact_status.theme_text_color = "Error"
+        sc.ids.contact_status.text = "Fail: %s" % exc
+
+    # ---------- send file ----------
+
+    def pick_and_send_file(self):
+        if self.current_chat is None:
+            return
+        try:
+            from plyer import filechooser
+        except Exception:                     # noqa: BLE001
+            self._append_bubble(
+                {"text": "File picker available nahi hai is build me.",
+                 "out": False, "date": ""}
+            )
+            return
+
+        def _picked(selection):
+            if not selection:
+                return
+            path = selection[0]
+            Clock.schedule_once(lambda dt: self._send_file(path), 0)
+
+        try:
+            filechooser.open_file(on_selection=_picked)
+        except Exception as exc:              # noqa: BLE001
+            self._append_bubble(
+                {"text": "File chunne me dikkat: %s" % exc, "out": False, "date": ""}
+            )
+
+    def _send_file(self, path):
+        self._append_bubble(
+            {"text": "Bhej raha hai: %s" % path.split("/")[-1],
+             "out": True, "date": ""}
+        )
+        self.service.submit(
+            self.service.send_file(self.current_chat, path),
+            on_done=lambda m: None,
+            on_error=lambda exc: self._append_bubble(
+                {"text": "File send fail: %s" % exc, "out": False, "date": ""}
             ),
         )
 

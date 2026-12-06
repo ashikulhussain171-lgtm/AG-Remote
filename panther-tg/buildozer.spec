@@ -10,12 +10,12 @@ source.exclude_dirs = tests,bin,.github,__pycache__
 
 version = 1.0
 
-requirements = python3,kivy==2.3.0,kivymd==1.2.0,pillow,telethon,pyaes,rsa,pyasn1,sqlite3,certifi
+requirements = python3,kivy==2.3.0,kivymd==1.2.0,pillow,telethon,pyaes,rsa,pyasn1,sqlite3,certifi,plyer,android
 
 orientation = portrait
 fullscreen = 0
 
-android.permissions = INTERNET,ACCESS_NETWORK_STATE
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,READ_EXTERNAL_STORAGE,READ_MEDIA_IMAGES
 
 android.api = 33
 android.minapi = 24

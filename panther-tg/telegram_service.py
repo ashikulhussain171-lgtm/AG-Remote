@@ -8,17 +8,19 @@ import asyncio
 import threading
 
 from kivy.clock import Clock
-from telethon import TelegramClient, events
+from telethon import TelegramClient, events, functions
 from telethon.sessions import StringSession
-from telethon.tl.types import User, Chat, Channel
+from telethon.tl.types import User, Chat, Channel, InputPhoneContact
 
 import config
 
 
 class TelegramService:
-    def __init__(self):
+    def __init__(self, media_dir=None):
         self.client = None
         self.me = None
+        self.media_dir = media_dir or "."
+
         self.loop = None
         self._thread = None
         self._ready = threading.Event()
@@ -138,12 +140,14 @@ class TelegramService:
             preview = ""
             if last is not None:
                 preview = last.message or "[media]"
+            title = dialog.name or "Unnamed"
             items.append(
                 {
                     "id": dialog.id,
-                    "title": dialog.name or "Unnamed",
+                    "title": title,
                     "preview": preview.replace("\n", " ")[:60],
                     "unread": dialog.unread_count,
+                    "initial": (title.strip()[:1] or "?").upper(),
                 }
             )
         return items
@@ -152,16 +156,25 @@ class TelegramService:
         limit = limit or config.HISTORY_LIMIT
         messages = []
         async for msg in self.client.iter_messages(chat_id, limit=limit):
-            messages.append(
-                {
-                    "id": msg.id,
-                    "text": msg.message or "[media]",
-                    "out": bool(msg.out),
-                    "date": msg.date.strftime("%d %b %H:%M") if msg.date else "",
-                }
-            )
+            messages.append(self._msg_dict(msg))
         messages.reverse()
         return messages
+
+    def _msg_dict(self, msg):
+        is_photo = bool(getattr(msg, "photo", None))
+        has_doc = bool(getattr(msg, "document", None))
+        kind = "photo" if is_photo else ("file" if has_doc else "text")
+        text = msg.message or ""
+        if not text:
+            text = {"photo": "[photo]", "file": "[file]"}.get(kind, "[media]")
+        return {
+            "id": msg.id,
+            "text": text,
+            "out": bool(msg.out),
+            "date": msg.date.strftime("%d %b %H:%M") if msg.date else "",
+            "kind": kind,
+            "has_media": is_photo or has_doc,
+        }
 
     async def send(self, chat_id, text):
         msg = await self.client.send_message(chat_id, text)
@@ -177,6 +190,84 @@ class TelegramService:
             await self.client.send_read_acknowledge(chat_id)
         except Exception:                     # noqa: BLE001
             pass
+
+    # ---------- profile ----------
+
+    async def get_profile(self, chat_id):
+        entity = await self.client.get_entity(chat_id)
+        info = {
+            "name": display_name(entity),
+            "username": getattr(entity, "username", None),
+            "phone": getattr(entity, "phone", None),
+            "bio": "",
+            "type": "user",
+            "photo": None,
+        }
+        if isinstance(entity, User):
+            try:
+                full = await self.client(functions.users.GetFullUserRequest(entity))
+                info["bio"] = getattr(full.full_user, "about", "") or ""
+            except Exception:                 # noqa: BLE001
+                pass
+        elif isinstance(entity, (Chat, Channel)):
+            info["type"] = "chat"
+            try:
+                full = await self.client(
+                    functions.channels.GetFullChannelRequest(entity)
+                ) if isinstance(entity, Channel) else None
+                if full is not None:
+                    info["bio"] = getattr(full.full_chat, "about", "") or ""
+            except Exception:                 # noqa: BLE001
+                pass
+
+        try:
+            import os
+            path = os.path.join(self.media_dir, "avatar_%s.jpg" % chat_id)
+            got = await self.client.download_profile_photo(entity, file=path)
+            info["photo"] = got
+        except Exception:                     # noqa: BLE001
+            info["photo"] = None
+        return info
+
+    # ---------- contacts ----------
+
+    async def add_contact(self, phone, first_name, last_name=""):
+        phone = (phone or "").strip()
+        first_name = (first_name or "").strip() or "Contact"
+        if not phone:
+            raise ValueError("Phone number chahiye")
+        result = await self.client(
+            functions.contacts.ImportContactsRequest(
+                contacts=[
+                    InputPhoneContact(
+                        client_id=0,
+                        phone=phone,
+                        first_name=first_name,
+                        last_name=last_name or "",
+                    )
+                ]
+            )
+        )
+        if not result.users:
+            raise ValueError("Is number par koi Telegram account nahi mila")
+        user = result.users[0]
+        return {"name": display_name(user), "id": user.id}
+
+    # ---------- media ----------
+
+    async def send_file(self, chat_id, path, caption=""):
+        msg = await self.client.send_file(chat_id, path, caption=caption or "")
+        return self._msg_dict(msg)
+
+    async def download_message_media(self, chat_id, message_id):
+        import os
+        msg = await self.client.get_messages(chat_id, ids=message_id)
+        if msg is None:
+            raise ValueError("Message nahi mila")
+        path = await self.client.download_media(
+            msg, file=os.path.join(self.media_dir, "media_%s_%s" % (chat_id, message_id))
+        )
+        return path
 
 
 def display_name(entity):

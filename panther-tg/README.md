@@ -16,6 +16,15 @@ Accounts screen par sab accounts dikhte hain, active account par `●`.
 Kisi par tap = us account par switch (ek time par ek active rehta hai).
 Upar-right `+` se naya account add karo.
 
+## Features (real Telegram jaisa)
+- **Profile dekho**: chat me upar-right account icon se naam, @username, phone number, bio aur profile photo.
+- **Contact add**: chats screen par account-plus icon → number (+country code) aur naam se contact add.
+- **Photo / file bhejo**: chat me paperclip icon → file picker se photo/file.
+- **Media dekho**: aaye hue photo/file par *Open* dabao — photo turant screen par dikhegi, file phone me save.
+- Chat list me avatars.
+
+> Note: naye Android (11+) par file picker kabhi-kabhi aisa path deta hai jise seedhe bhejna fail ho sakta hai — agar photo-send na chale to batana, native picker ka dusra tarika laga denge. Media *dekhna* (download + view) har jagah chalta hai.
+
 ## Step 1 — Session string banao
 Termux ya PC par:
 
