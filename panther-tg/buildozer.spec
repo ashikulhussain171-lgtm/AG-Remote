@@ -20,6 +20,10 @@ android.permissions = INTERNET,ACCESS_NETWORK_STATE
 android.api = 34
 android.minapi = 24
 android.ndk_api = 24
+# Pin kiya hua: warna buildozer newest build-tools (rc version) lene ki
+# koshish karta hai aur sdkmanager fail ho jata hai.
+android.build_tools_version = 34.0.0
+android.accept_sdk_license = True
 android.archs = arm64-v8a,armeabi-v7a
 android.allow_backup = False
 
