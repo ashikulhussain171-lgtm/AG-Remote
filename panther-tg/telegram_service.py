@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""
+Telethon client ko ek alag background thread + asyncio loop me chalata hai,
+aur result Kivy ke main thread par callback ke through wapas bhejta hai.
+"""
+
+import asyncio
+import threading
+
+from kivy.clock import Clock
+from telethon import TelegramClient, events
+from telethon.sessions import StringSession
+from telethon.tl.types import User, Chat, Channel
+
+import config
+
+
+class TelegramService:
+    def __init__(self):
+        self.client = None
+        self.me = None
+        self.loop = None
+        self._thread = None
+        self._ready = threading.Event()
+        self.on_new_message = None   # UI isko set karta hai
+
+    # ---------- thread / loop management ----------
+
+    def start(self, timeout=10):
+        if self._thread and self._thread.is_alive():
+            return True
+        self._ready.clear()
+        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+        self._thread.start()
+        return self._ready.wait(timeout)
+
+    def _run_loop(self):
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        self._ready.set()
+        self.loop.run_forever()
+
+    def submit(self, coro, on_done=None, on_error=None):
+        """Coroutine ko background loop me chalao, callback main thread par."""
+        if self.loop is None:
+            if on_error:
+                on_error(RuntimeError("Service start nahi hua"))
+            return None
+
+        future = asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+        def _finished(fut):
+            try:
+                result = fut.result()
+            except Exception as exc:          # noqa: BLE001
+                if on_error:
+                    Clock.schedule_once(lambda dt, e=exc: on_error(e), 0)
+                return
+            if on_done:
+                Clock.schedule_once(lambda dt, r=result: on_done(r), 0)
+
+        future.add_done_callback(_finished)
+        return future
+
+    def stop(self):
+        if self.loop and self.loop.is_running():
+            if self.client:
+                asyncio.run_coroutine_threadsafe(
+                    self.client.disconnect(), self.loop
+                )
+            self.loop.call_soon_threadsafe(self.loop.stop)
+
+    # ---------- telegram operations ----------
+
+    async def login(self, session_string, api_id=None, api_hash=None):
+        session_string = (session_string or "").strip()
+        if not session_string:
+            raise ValueError("Session string khali hai")
+
+        api_id = int(api_id or config.API_ID or 0)
+        api_hash = (api_hash or config.API_HASH or "").strip()
+        if not api_id or not api_hash:
+            raise ValueError("API ID aur API HASH dono chahiye")
+
+        self.client = TelegramClient(
+            StringSession(session_string),
+            api_id,
+            api_hash,
+            device_model=config.APP_NAME,
+            system_version="Android",
+            app_version=config.APP_VERSION,
+        )
+        await self.client.connect()
+
+        if not await self.client.is_user_authorized():
+            await self.client.disconnect()
+            self.client = None
+            raise PermissionError("Session invalid ya expire ho gaya hai")
+
+        self.me = await self.client.get_me()
+        self.client.add_event_handler(self._handle_new_message, events.NewMessage)
+        return self.me
+
+    async def _handle_new_message(self, event):
+        if not self.on_new_message:
+            return
+        try:
+            sender = await event.get_sender()
+            name = display_name(sender)
+        except Exception:                     # noqa: BLE001
+            name = "Unknown"
+
+        payload = {
+            "chat_id": event.chat_id,
+            "id": event.message.id,
+            "text": event.message.message or "[media]",
+            "out": bool(event.message.out),
+            "sender": name,
+        }
+        cb = self.on_new_message
+        Clock.schedule_once(lambda dt: cb(payload), 0)
+
+    async def fetch_dialogs(self, limit=None):
+        limit = limit or config.DIALOG_LIMIT
+        items = []
+        async for dialog in self.client.iter_dialogs(limit=limit):
+            last = dialog.message
+            preview = ""
+            if last is not None:
+                preview = last.message or "[media]"
+            items.append(
+                {
+                    "id": dialog.id,
+                    "title": dialog.name or "Unnamed",
+                    "preview": preview.replace("\n", " ")[:60],
+                    "unread": dialog.unread_count,
+                }
+            )
+        return items
+
+    async def fetch_history(self, chat_id, limit=None):
+        limit = limit or config.HISTORY_LIMIT
+        messages = []
+        async for msg in self.client.iter_messages(chat_id, limit=limit):
+            messages.append(
+                {
+                    "id": msg.id,
+                    "text": msg.message or "[media]",
+                    "out": bool(msg.out),
+                    "date": msg.date.strftime("%d %b %H:%M") if msg.date else "",
+                }
+            )
+        messages.reverse()
+        return messages
+
+    async def send(self, chat_id, text):
+        msg = await self.client.send_message(chat_id, text)
+        return {
+            "id": msg.id,
+            "text": msg.message or "",
+            "out": True,
+            "date": msg.date.strftime("%d %b %H:%M") if msg.date else "",
+        }
+
+    async def mark_read(self, chat_id):
+        try:
+            await self.client.send_read_acknowledge(chat_id)
+        except Exception:                     # noqa: BLE001
+            pass
+
+
+def display_name(entity):
+    if entity is None:
+        return "Unknown"
+    if isinstance(entity, User):
+        parts = [entity.first_name or "", entity.last_name or ""]
+        name = " ".join(p for p in parts if p).strip()
+        return name or (entity.username or "User")
+    if isinstance(entity, (Chat, Channel)):
+        return entity.title or "Chat"
+    return "Unknown"

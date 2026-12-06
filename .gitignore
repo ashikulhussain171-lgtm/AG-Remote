@@ -5,3 +5,9 @@ android/local.properties
 *.iml
 .idea/
 dist/
+
+__pycache__/
+.buildozer/
+panther-tg/bin/
+panther-tg/.buildozer/
+panther-tg/session.json

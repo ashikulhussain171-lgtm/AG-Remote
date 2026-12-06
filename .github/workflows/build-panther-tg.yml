@@ -1,0 +1,82 @@
+name: Build Panther TG APK
+
+on:
+  push:
+    branches: [panther-tg]
+    paths:
+      - 'panther-tg/**'
+      - '.github/workflows/build-panther-tg.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf libtool pkg-config cmake \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+            libffi-dev libssl-dev build-essential ccache ca-certificates
+
+      - name: Install buildozer
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install "Cython==0.29.36" buildozer
+
+      - name: Inject API credentials (optional, from repo secrets)
+        working-directory: panther-tg
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          python - <<'EOF'
+          import os, re
+          api_id = (os.environ.get("TG_API_ID") or "").strip()
+          api_hash = (os.environ.get("TG_API_HASH") or "").strip()
+          if not api_id or not api_hash:
+              print("no secrets set - app me credentials type karne honge")
+              raise SystemExit(0)
+          src = open("config.py", encoding="utf-8").read()
+          src = re.sub(r"^API_ID = .*$", "API_ID = " + api_id, src, flags=re.M)
+          src = re.sub(r'^API_HASH = .*$', 'API_HASH = "' + api_hash + '"', src, flags=re.M)
+          open("config.py", "w", encoding="utf-8").write(src)
+          print("credentials injected")
+          EOF
+
+      - name: Cache buildozer directories
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            panther-tg/.buildozer
+          key: panthertg-buildozer-${{ hashFiles('panther-tg/buildozer.spec') }}
+          restore-keys: panthertg-buildozer-
+
+      - name: Build debug APK
+        working-directory: panther-tg
+        run: buildozer -v android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: panther-tg-apk
+          path: panther-tg/bin/*.apk
+          if-no-files-found: error
+          retention-days: 30
