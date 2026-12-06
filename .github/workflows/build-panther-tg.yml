@@ -66,8 +66,8 @@ jobs:
           path: |
             ~/.buildozer
             panther-tg/.buildozer
-          key: panthertg-v2-${{ hashFiles('panther-tg/buildozer.spec') }}
-          restore-keys: panthertg-v2-
+          key: panthertg-v3-${{ hashFiles('panther-tg/buildozer.spec') }}
+          restore-keys: panthertg-v3-
 
       - name: Build debug APK
         working-directory: panther-tg

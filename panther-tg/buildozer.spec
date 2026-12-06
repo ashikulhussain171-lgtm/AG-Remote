@@ -21,6 +21,7 @@ android.api = 33
 android.minapi = 24
 android.ndk_api = 24
 android.accept_sdk_license = True
+android.ndk = 25b
 android.archs = arm64-v8a,armeabi-v7a
 android.allow_backup = False
 
@@ -28,7 +29,9 @@ android.allow_backup = False
 android.release_artifact = aab
 android.debug_artifact = apk
 
-p4a.branch = master
+# Stable p4a release: yeh Python 3.11 build karta hai. master Python 3.14
+# build karta hai jisme Kivy 2.3.0 ka generated C compile nahi hota.
+p4a.branch = v2024.01.21
 
 [buildozer]
 log_level = 2
